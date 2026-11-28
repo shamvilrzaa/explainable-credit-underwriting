@@ -16,7 +16,7 @@ def to_form_values(row) -> dict:
         "income_total": float(row["AMT_INCOME_TOTAL"]),
         "credit_amount": float(row["AMT_CREDIT"]),
         "annuity": float(row["AMT_ANNUITY"]),
-        "goods_price": float(row["AMT_GOODS_PRICE"]),
+        "goods_price": None if row.isna()["AMT_GOODS_PRICE"] else float(row["AMT_GOODS_PRICE"]),
         "employment_years": None if days == DAYS_EMPLOYED_SENTINEL else round(-days / 365.25, 1),
         "children": int(row["CNT_CHILDREN"]),
         **bureau,
@@ -36,6 +36,7 @@ policy = current_policy()
 log = audit_log().read()
 reviewed = set(log["applicant_id"].dropna().astype(int))
 queue = scored[(scored["outcome"] == "refer") & ~scored[ID].isin(reviewed)]
+queue = queue.dropna(subset=["AMT_ANNUITY", "AMT_INCOME_TOTAL", "AMT_CREDIT"])
 queue = queue.sort_values("pd", ascending=False).reset_index(drop=True)
 overrides = int((log["model_outcome"] != log["final_outcome"]).sum()) if len(log) else 0
 

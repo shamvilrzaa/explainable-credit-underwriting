@@ -5,25 +5,41 @@
 ![Code style: ruff](https://img.shields.io/badge/code%20style-ruff-261230)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-> Explainable credit underwriting built for the EU AI Act. Every decision comes with a probability of default, a score and the reasons behind it; uncertain cases go to a human underwriter, and every override is logged.
+**Explainable credit underwriting built for the EU AI Act.** Every application gets a probability of default, a score and the reasons behind it. Uncertain cases go to a human underwriter, and every override and policy change is logged.
 
-Klarlend consists of a probability-of-default model with monotonic constraints, SHAP-based reason codes, a fairness audit, a REST API for loan origination systems and a review console for underwriters and risk managers.
+![Klarlend review console](docs/images/console.png)
 
-**Status:** work in progress. See the roadmap below.
+## Highlights
 
-## Run it
+- **Credit risk model** with monotonic constraints: LightGBM that can never learn that more debt lowers risk, benchmarked against a logistic scorecard
+- **Reasons for every adverse decision**, from SHAP values, phrased so an applicant can understand them
+- **Fairness audit** by gender and age with the four-fifths rule, equal opportunity and per-group calibration, which flags a real age disparity on the Home Credit data
+- **Review console** for underwriters and risk managers: referral queue, counter-offers, batch scoring, policy simulation, light and dark mode
+- **REST API** for loan origination systems, with strict validation and the model version in every response
+- **Governance built in**: generated [model card](docs/MODEL_CARD.md), [EU AI Act mapping](docs/AI_ACT.md), audit trail for decisions and policy changes
+- **Engineering**: 90+ tests, CI on Python 3.11 and 3.12, Docker image tested in CI, Docker Compose for the full stack
+
+## Quickstart
 
 ```bash
 make up
 ```
 
-Starts the API on http://localhost:8000 and the console on http://localhost:8501 with Docker Compose. Without Docker, use `make serve` and `make dashboard`.
+Starts the API on http://localhost:8000/docs and the console on http://localhost:8501 with Docker Compose.
 
-## Why this project
+Without Docker:
 
-Under the EU AI Act, AI systems used to assess creditworthiness are classified as **high-risk** (Annex III). Lenders must be able to explain decisions, monitor for bias and document their models. This project builds a credit model the way a regulated lender would have to, not just the way a Kaggle leaderboard rewards.
+```bash
+python -m venv .venv && source .venv/bin/activate
+make install
+make report      # train, evaluate, explain, audit, write model card
+make dashboard   # console on http://localhost:8501
+make serve       # API on http://localhost:8000/docs
+```
 
-## Architecture
+Without the Kaggle data, everything runs on synthetic applications with the same schema. For real results, download `application_train.csv` from [Home Credit Default Risk](https://www.kaggle.com/c/home-credit-default-risk/data) into `data/raw/`. Raw data is git-ignored.
+
+## How it works
 
 ```mermaid
 flowchart LR
@@ -39,79 +55,36 @@ flowchart LR
     I --> J[Fairness audit]
 ```
 
-## Data
-
-| Mode | When | Use |
-|---|---|---|
-| **Real** | `data/raw/application_train.csv` exists | Training and reported metrics |
-| **Synthetic** | No file present | Tests, CI, demos. Same schema, no personal data |
-
-To use the real data, download `application_train.csv` from the [Home Credit Default Risk](https://www.kaggle.com/c/home-credit-default-risk/data) competition and put it in `data/raw/`. Raw data is git-ignored and never committed.
-
-Protected attributes (gender, age) are **excluded from the model features** and used only for the fairness audit.
-
-## Features
-
-| Feature | Definition | Expected effect on risk |
-|---|---|---|
-| `debt_to_income` | Credit amount / annual income | ↑ |
-| `annuity_to_income` | Loan annuity / annual income | ↑ |
-| `credit_to_goods` | Credit amount / price of financed goods | ↑ |
-| `employment_years` | Years in current employment (capped at 45) | ↓ |
-| `ext_source_mean`, `ext_source_min` | Mean / minimum of external bureau scores | ↓ |
-| `income_log`, `credit_log` | Log of income and credit amount | – |
-| `cnt_children` | Number of children | – |
-
-The expected directions are enforced as monotonic constraints in the gradient boosting model, so the model cannot learn counter-intuitive relationships such as "more debt lowers risk".
-
-## Quickstart
-
-```bash
-python -m venv .venv && source .venv/bin/activate
-make install
-make test
-make train
-```
-
-| Command | Output |
-|---|---|
-| `make train` | Fits the scorecard and writes model, metrics, calibration table and coefficients to `artifacts/` |
-| `make report` | Trains all models, compares them, explains test-set decisions and writes the charts in `docs/images/` |
-
-## Models
-
-| Model | Description |
-|---|---|
-| Scorecard | Logistic regression on standardised features, median imputation with missing-value indicators |
-| Gradient boosting | LightGBM with monotonic constraints on every feature with a known risk direction |
-
-Monotonic constraints guarantee that, all else equal, a higher repayment burden or a weaker bureau score never lowers the predicted risk. Without them, correlated features can produce counter-intuitive effects that are hard to defend to a regulator or a rejected applicant. The constraints are verified in `tests/test_gbm.py`.
+Gender and age are never model inputs. They are used only to audit outcomes.
 
 ## Results
 
-Results below are on synthetic data and will be replaced with Home Credit results.
+Test set of 46,127 applications from the [Home Credit Default Risk](https://www.kaggle.com/c/home-credit-default-risk/data) data (307,507 applications, 8.1% default rate). Full details in the [model card](docs/MODEL_CARD.md).
 
-| model | Gini | AUC | KS | Brier |
+| Model | Gini | AUC | KS | Brier |
 |---|---|---|---|---|
-| Scorecard | 0.707 | 0.853 | 0.564 | 0.085 |
-| LightGBM (monotonic) | 0.725 | 0.862 | 0.589 | 0.085 |
+| Logistic scorecard | 0.456 | 0.728 | 0.349 | 0.0695 |
+| LightGBM, monotonic | 0.473 | 0.736 | 0.357 | 0.0689 |
 
 <p float="left">
   <img src="docs/images/roc.png" width="45%" />
   <img src="docs/images/calibration.png" width="45%" />
 </p>
 
-## Decisions and reason codes
+- **Gradient boosting adds 1.7 Gini points over the scorecard.** With only nine features the gain is modest, so explainability and the monotonic constraints, not accuracy, are the main reason to deploy it.
+- **Calibration is close in every risk decile**: predicted and observed default rates differ by at most 0.8 percentage points, from 1.6% in the lowest decile to 25% in the highest.
+- **External bureau scores carry 75% of the model's gain.** The model depends heavily on bureau data, which is typical for retail credit and a key dependency to monitor.
+- **The default policy refers 41% of applications to an underwriter**, which would be too many for most operations teams. The policy page in the console is built for exactly this trade-off between manual workload and losses.
 
-Each application gets a probability of default, a points score and one of three outcomes:
+## Explainable decisions
 
-| Outcome | Rule (default policy) |
+| Outcome | Default policy |
 |---|---|
 | Approve | PD below 5% |
 | Refer to an underwriter | PD between 5% and 15% |
 | Decline | PD above 15% |
 
-Every referred or declined application comes with up to four reasons, derived from SHAP values of the gradient boosting model. Only features with a defined risk direction can become a reason, so each reason is a clear, actionable statement rather than "income level".
+Every referred or declined application gets up to four reasons. Only features with a clear risk direction can become a reason, so each one is a statement the applicant can act on. Example response:
 
 ```json
 {
@@ -132,40 +105,43 @@ Every referred or declined application comes with up to four reasons, derived fr
   <img src="docs/images/shap_declined_example.png" width="45%" />
 </p>
 
-SHAP contributions are additive in log-odds: base value plus contributions equals the model output exactly, which is checked in `tests/test_explain.py`.
-
-## Fairness audit
-
-Gender and age are never model inputs, but other features can act as proxies (employment length correlates with age, for example). The audit therefore checks outcomes per group on the test set:
+## Fairness
 
 | Check | Threshold |
 |---|---|
-| Approval ratio vs. best-treated group (four-fifths rule) | ≥ 0.80 |
-| Approval-rate gap among applicants who did not default (equal opportunity) | ≤ 10 pp |
-| Calibration gap: mean predicted PD minus observed default rate | ≤ 2 pp |
+| Approval ratio against the best-treated group (four-fifths rule) | ≥ 0.80 |
+| Approval-rate gap among applicants who did not default | ≤ 10 pp |
+| Calibration gap per group | ≤ 2 pp |
 
 ![Fairness audit](docs/images/fairness.png)
 
-On synthetic data, approval ratios stay above 0.9 for every group, but the model overestimates risk for applicants under 30 by about 3 percentage points: their short employment history is penalised more than their actual default rate justifies. In production this would trigger a review of the employment feature or a group-level recalibration. Full tables are written to `artifacts/fairness.md`.
+| Group | Default rate | Predicted PD | Approval rate | Approval ratio |
+|---|---|---|---|---|
+| Female | 7.0% | 7.6% | 47.8% | 1.00 |
+| Male | 10.3% | 9.0% | 40.1% | 0.84 |
+| Under 30 | 11.4% | 12.3% | 19.6% | **0.35** |
+| 30 to 44 | 8.8% | 8.3% | 42.2% | **0.75** |
+| 45 to 59 | 6.8% | 6.6% | 55.7% | 0.99 |
+| 60 and over | 5.2% | 6.4% | 56.5% | 1.00 |
+
+**Gender** passes all checks. Men have a higher observed default rate and a lower approval rate, but the approval ratio of 0.84 stays above the four-fifths threshold and the model is calibrated for both groups.
+
+**Age fails the audit.** Applicants under 30 are approved at 35% of the rate of the best-treated group, and creditworthy applicants under 30 are approved 37 percentage points less often. The model is not biased in the narrow sense: within each age band, predicted and observed default rates are within 1.2 percentage points. Younger applicants genuinely default more often, and with a fixed 5% approval threshold that difference turns into a large gap in approvals. Employment length and bureau scores act as proxies for age, so removing age from the inputs does not prevent this.
+
+In production this finding would go to model risk management. Options include a separate review path for young applicants with thin credit files, additional data such as account transaction history, or documenting why the difference is justified by risk. Age-based differences in credit decisions can be acceptable when they rest on relevant risk data and are proportionate, but they need to be justified and documented, not just observed.
 
 ## Review console
 
-```bash
-make dashboard
-```
-
 | Page | Purpose |
 |---|---|
-| Queue | Applications in the referral band, highest risk first, with the main risk factor and override statistics |
-| Review | Decision, PD, score, reasons, the largest loan that would be approved, and a form to record the underwriter's final decision |
-| Batch scoring | Upload a CSV of applications and download decisions with reasons; invalid rows are reported per field |
-| Policy | Simulate approval and decline thresholds, see the effect on approvals and losses, and apply a new live policy with approver and reason |
+| Queue | Referred applications, highest risk first, with the main risk factor and override statistics |
+| Review | Recommendation, PD, score, reasons, the largest loan that would be approved, and the underwriter's final decision |
+| Batch scoring | Upload a CSV, download decisions with reasons; invalid rows are reported per field |
+| Policy | Simulate thresholds and their effect on approvals and losses; apply a new live policy with approver and reason |
 | Monitoring | Gini, KS, calibration, monotonic constraints and the fairness audit |
-| Settings | Live policy and change history, model details |
+| Settings | Live policy, change history and model details |
 
-The console supports light and dark mode and follows the system setting by default.
-
-**Audit trail.** Every underwriter decision is written to the review log with the model version, the model's recommendation, the final decision, the reviewer and the rationale. Every policy change is stored with the approver, the reason and a timestamp. The API and the console read the same live policy.
+Every underwriter decision is logged with the model version, the recommendation, the final decision, the reviewer and the rationale. The API and the console use the same live policy.
 
 ## Scoring API
 
@@ -201,30 +177,45 @@ make down
 
 One multi-stage image serves both the API and the console. It runs as a non-root user, has health checks, and keeps the model in the image and mutable data (policy, review log) in a volume. CI builds the image on every push and sends a test request to the running container.
 
-## Evaluation
+## Documentation
 
-| Metric | Meaning |
+| Document | Content |
 |---|---|
-| Gini | `2 × AUC − 1`, the standard ranking measure in retail credit |
-| KS | Maximum separation between the cumulative distributions of good and bad applicants |
-| Brier score | Mean squared error of the predicted default probability |
-| Calibration | Predicted vs. observed default rate per risk decile |
+| [Model card](docs/MODEL_CARD.md) | Intended use, data, performance, calibration, fairness, limitations and monitoring; generated from the evaluation artifacts by `make report` |
+| [EU AI Act mapping](docs/AI_ACT.md) | Articles 9 to 15, deployer obligations and GDPR, mapped to the implementation, with what is still open before production |
 
-Probabilities of default are mapped to a points score (600 points at 50:1 good:bad odds, 20 points to double the odds), the format credit decisions are usually communicated in.
+## Project structure
 
-## Roadmap
+```
+src/credit_underwriting/
+├── data/            schema, Home Credit loader, synthetic generator
+├── features.py      affordability ratios as a scikit-learn transformer
+├── models/          logistic scorecard and monotonic LightGBM
+├── metrics.py       Gini, KS, Brier, calibration
+├── explain.py       SHAP reason codes
+├── decision.py      approve / refer / decline policy
+├── fairness.py      group metrics and audit thresholds
+├── counterfactual.py, portfolio.py, batch.py, audit.py, policy_store.py
+├── api/             FastAPI service
+└── model_card.py    model card generator
+dashboard/           Klarlend console (Streamlit)
+tests/               unit, integration and UI tests
+docs/                model card, AI Act mapping, charts
+```
 
-- [x] Data layer: real/synthetic loader, single schema, tests, CI
-- [x] Feature engineering (affordability ratios, bureau scores)
-- [x] Baseline logistic scorecard with points scaling and evaluation (Gini, KS, Brier, calibration)
-- [x] Monotonic LightGBM and model comparison
-- [x] SHAP-based adverse-action reason codes and decision policy
-- [x] Fairness audit across gender and age bands
-- [x] FastAPI scoring service, Docker image and container smoke test in CI
-- [x] Review console (Streamlit): referral queue, application review, batch scoring, policy management, monitoring, light and dark mode
-- [x] Docker Compose setup for API and console
-- [ ] Model card and AI Act technical documentation
+## Development
+
+| Command | Purpose |
+|---|---|
+| `make test` | Run the test suite with coverage |
+| `make lint` | Ruff linting and formatting check |
+| `make report` | Train, compare, explain, audit and write the model card |
+| `make up` / `make down` | Start or stop the API and console with Docker Compose |
+
+## Limitations
+
+The Home Credit data comes from a lender outside Germany, so the model would need revalidation on local data before use on German applicants. Performance is measured on a random split rather than on a later time period, and the fairness audit covers gender and age only. See the [model card](docs/MODEL_CARD.md) for the full list.
 
 ## Kurzfassung (Deutsch)
 
-Klarlend ist ein erklärbares Kreditscoring-System nach den Anforderungen des EU AI Act: Ausfallwahrscheinlichkeit, nachvollziehbare Ablehnungsgründe, Fairness-Prüfung, eine Scoring-API und eine Prüfoberfläche für Kreditsachbearbeiter mit lückenlosem Audit-Trail. Sensible Merkmale (Geschlecht, Alter) fließen nicht ins Modell ein und dienen nur der Fairness-Analyse.
+Klarlend ist ein erklärbares Kreditscoring-System nach den Anforderungen des EU AI Act. Jeder Antrag erhält eine Ausfallwahrscheinlichkeit, einen Score und nachvollziehbare Gründe. Unsichere Fälle gehen an Kreditsachbearbeiter, jede Abweichung vom Modell und jede Änderung der Entscheidungsregeln wird protokolliert. Geschlecht und Alter fließen nicht ins Modell ein und dienen nur der Fairness-Prüfung. Dazu gehören eine Scoring-API, eine Prüfoberfläche, eine automatisch erzeugte Model Card und eine Zuordnung zu den Anforderungen des AI Act.

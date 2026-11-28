@@ -27,3 +27,8 @@ def test_synthetic_plants_debt_burden_signal():
 def test_loader_falls_back_to_synthetic(tmp_path: Path):
     df = load_applications(tmp_path / "missing.csv", synthetic_n=1_000)
     assert len(df) == 1_000
+
+
+def test_loader_records_data_source(tmp_path: Path):
+    df = load_applications(tmp_path / "missing.csv", synthetic_n=100)
+    assert df.attrs["source"].startswith("Synthetic")

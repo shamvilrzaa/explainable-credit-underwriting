@@ -109,6 +109,11 @@ def get_underwriter() -> Underwriter:
     return _underwriter(policy.approve_below, policy.decline_above)
 
 
+@st.cache_data(show_spinner=False)
+def data_source() -> str:
+    return load_applications().attrs.get("source", "unknown")
+
+
 @st.cache_data(show_spinner="Scoring applications")
 def _scored_test_set() -> pd.DataFrame:
     pipeline, _ = load_model()
@@ -144,7 +149,8 @@ def footer() -> None:
     _, version = load_model()
     policy = current_policy()
     st.markdown(
-        f"<div class='footer'><span>{PRODUCT} {__version__} · model {version}</span>"
+        f"<div class='footer'><span>{PRODUCT} {__version__} · model {version} · "
+        f"{data_source()}</span>"
         f"<span>Approve below {pct(policy.approve_below)} PD · "
         f"decline above {pct(policy.decline_above)} PD</span></div>",
         unsafe_allow_html=True,
